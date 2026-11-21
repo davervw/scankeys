@@ -6,7 +6,7 @@
 	title	= $c34d	; ?
 	mapptr	= $f5	; unused
 	lookupascii	= $c2c0	; ?
-	shiftscancode	= $2b
+	shiftscancode	= $25
 	savex	= $28
 	zvideo	= $fb
 	div10	= $c306	; ?

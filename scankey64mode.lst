@@ -25,7 +25,7 @@
     23                          savex=$28
     24                          computedshift=$29
     25                          savescancode=$2a
-    26                          shiftscancode=$2b
+    26                          shiftscancode=$25
     27                          keycounter=$ff
     28                          curkey=$cb
     29                          shiftstate=$28d
@@ -196,7 +196,7 @@
    194  c169 8527               	sta found
    195  c16b a958               	lda #88
    196  c16d 8526               	sta scancode
-   197  c16f 852b               	sta shiftscancode
+   197  c16f 8525               	sta shiftscancode
    198  c171 a900               	lda #0
    199  c173 2401               	bit $01
    200  c175 7002               	bvs +
@@ -255,7 +255,7 @@
    253  c1d8 a526               ++	lda scancode
    254  c1da c958               	cmp #88
    255  c1dc d004               	bne +
-   256  c1de a52b               	lda shiftscancode
+   256  c1de a525               	lda shiftscancode
    257  c1e0 8526               	sta scancode ; want to display a scan code even if just shift pressed, overwrite with the last shift scan code
    258  c1e2 4a                 +   lsr
    259  c1e3 4a                 	lsr
@@ -448,7 +448,7 @@
    446  c38a 0529               	ora computedshift
    447  c38c 8529                   sta computedshift
    448  c38e a526               	lda scancode
-   449  c390 852b               	sta shiftscancode
+   449  c390 8525               	sta shiftscancode
    450  c392 20b7c3             	jsr lookupkey
    451  c395 4c9bc3             	jmp +++
    452  c398 08                 ++  php ; save Z clear
