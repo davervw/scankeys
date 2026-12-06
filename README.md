@@ -43,6 +43,8 @@ STOP+RESTORE may get you to a BASIC prompt if you are lucky (except TED machines
 
 Also see project [c-keymaps](https://github.com/davervw/c-keymaps) for more keyboard resources
 
+![scankey20.png](scankey20.png)
+
 ![scankey64.png](scankey64.png)
 
 ![scankey128.png](scankey128.png)
