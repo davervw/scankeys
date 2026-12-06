@@ -1,8 +1,14 @@
-# scankeys - demo Commodore 64, 128, and 264 keyboard matrix #
+# scankeys - demo Commodore Vic-20, 64, 128, and 264 keyboard matrix #
 
-Actively scan Commodore 64/128/264 keyboard matrix and display pressed keys on screen
-
+Actively scan Commodore Vic-20/64/128/264 keyboard matrix and display pressed keys on screen\
 (264 family includes Commodore 116, 16, plus/4)
+
+Vic-20 Usage (supports none, or any memory expansion):
+
+````
+LOAD "SCANKEY20 1400",8,1
+SYS 20*256
+````
 
 C64 Usage (supports 64 keys):
 

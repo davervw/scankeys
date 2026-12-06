@@ -1,0 +1,411 @@
+
+; ******** Source: scankey20.asm
+     1                          ; scankeys.asm - Commodore 64 test/demo keyboard scan
+     2                          ; Copyright (c) 2026 by David Van Wagner ALL RIGHTS RESERVED
+     3                          ; MIT LICENSE
+     4                          ; github.com/davervw
+     5                          ; www.davevw.com
+     6                          
+     7                          V2PRTB=$9120 ; VIA#1 Data Port Register B
+     8                          V2APRA=$9121 ; VIA#1 Data Port Register A
+     9                          V2DDRB=$dc02 ; VIA#1 Data Direction Register B (controls port A lines whether in[0]/out[1])
+    10                          V2DDRA=$dc03 ; VIA#1 Data Direction Register A (controls port B lines whether in[0]/out[1])
+    11                          
+    12                          CHROUT=$ffd2 ; KERNAL jump table character out
+    13                          JMPPLOT=$fff0 ; KERNAL jump table PLOT get(SEC)/set(CLC) cursor position row .X, column .Y
+    14                          
+    15                          videopage=$288 ; 648 decimal, usually either 30 or 16
+    16                          ; colorpage ; $94(0) or $96(1) based on bit 1(value 2) of $288
+    17                          zvideo=$fb
+    18                          ptr=$fd
+    19                          clearscreen=147
+    20                          shiftscancode=$25
+    21                          scancode=$26
+    22                          found=$27
+    23                          savex=$28
+    24                          computedshift=$29
+    25                          savescancode=$2a
+    26                          keycounter=$ff
+    27                          curkey=$cb
+    28                          shiftstate=$28d
+    29                          ; unused $02
+    30                          keydecode = $028f
+    31                          mapptr = $f5 ; low, and $f6 high
+    32                          
+    33                          *=$1400
+    34                          	; draw static strings on screen
+    35  1400 a993               	lda #147
+    36  1402 20d2ff             	jsr CHROUT
+    37  1405 a23a               	ldx #<static_text
+    38  1407 a016               	ldy #>static_text
+    39  1409 20c615             	jsr textsat
+    40                          
+    41                          	; initialize I/O
+    42  140c 78                 	sei ; set interrupt disable and leave disabled (diallow IRQs such as scanning keyboard, but NMI [RESTORE] still works)
+    43  140d a2ff               	ldx #$ff
+    44  140f 8e02dc             	stx V2DDRB ; set port B as 8 outputs
+    45  1412 e8                 	inx
+    46  1413 8e03dc             	stx V2DDRA ; set port A as 8 inputs
+    47                          
+    48  1416 200816             	jsr getkbdmatrix
+    49                          
+    50  1419 ad8802             	lda videopage
+    51  141c 85fc               	sta zvideo+1
+    52                          
+    53  141e 78                 	sei
+    54  141f a900               --- lda #0
+    55  1421 85ff               	sta keycounter
+    56  1423 8529               	sta computedshift
+    57  1425 a940               	lda #64
+    58  1427 85cb               	sta curkey
+    59  1429 8525               	sta shiftscancode
+    60  142b a9ff               	lda #$ff
+    61  142d 8527               	sta found
+    62  142f a207               	ldx #$07
+    63  1431 a9fe               	lda #$fe
+    64  1433 8d2091             	sta $9120
+    65  1436 bc3216             --  ldy video_offsets, x
+    66  1439 84fb               	sty zvideo
+    67  143b a007               	ldy #$07
+    68  143d ad2191             -   lda $9121
+    69  1440 cd2191             	cmp $9121
+    70  1443 d0f8               	bne -
+    71  1445 4a                 -   lsr
+    72  1446 48                 	pha
+    73  1447 206a14             	jsr displaykey
+    74  144a e6ff               	inc keycounter
+    75  144c 68                 	pla
+    76  144d 88                 	dey
+    77  144e 10f5               	bpl -
+    78  1450 ca                 	dex
+    79  1451 38                 	sec
+    80  1452 2e2091             	rol $9120
+    81  1455 b0df               	bcs --
+    82  1457 a9f7               	lda #$f7
+    83  1459 8d2091             	sta $9120
+    84  145c ad2191             -   lda $9121
+    85  145f cd2191             	cmp $9121
+    86  1462 d0f8               	bne -
+    87  1464 208b14             	jsr displayvalues
+    88  1467 4c1f14             	jmp ---
+    89                          
+    90                          ; INPUT: zvideo pointer already setup, .Y is column, .C is whether key is pressed
+    91                          ; OUTPUT: updates character on video screen
+    92                          ; saves/restores .X
+    93                          displaykey:	; display key if pressed or space if none
+    94  146a a920               	lda #' '
+    95  146c b01a               	bcs ++
+    96  146e a5ff               	lda keycounter
+    97  1470 8526               	sta scancode
+    98  1472 203915             	jsr checkifshift
+    99  1475 f00e               	beq +
+   100  1477 85cb               	sta curkey
+   101  1479 8628               	stx savex
+   102  147b a6ff               	ldx keycounter
+   103  147d 207415             	jsr lookupascii
+   104  1480 8527               	sta found
+   105  1482 8a                 	txa
+   106  1483 a628               	ldx savex
+   107  1485 207a15             +	jsr lookupkey
+   108  1488 91fb               ++  sta (zvideo),y
+   109  148a 60                 	rts
+   110                          
+   111                          displayvalues: ; display scan code, PETSCII key, and shift mode
+   112                          	; display scan code
+   113  148b a9f2               	lda #<(11*22)
+   114  148d 85fd               	sta ptr
+   115  148f a900               	lda #>(11*22)
+   116  1491 18                 	clc
+   117  1492 6d8802             	adc videopage
+   118  1495 85fe               	sta ptr+1
+   119  1497 a5cb               	lda curkey
+   120  1499 c940               	cmp #64
+   121  149b d002               	bne +
+   122  149d a525               	lda shiftscancode
+   123  149f 48                 +	pha
+   124  14a0 a003               	ldy #3
+   125  14a2 201c15             	jsr display_hex
+   126  14a5 68                 	pla
+   127  14a6 a008               	ldy #8
+   128  14a8 200a15             	jsr display_decimal_two_digits
+   129                          
+   130                          	; display key (PETSCII)
+   131  14ab a91e               	lda #<(13*22)
+   132  14ad 85fd               	sta ptr
+   133  14af a901               	lda #>(13*22)
+   134  14b1 18                 	clc
+   135  14b2 6d8802             	adc videopage
+   136  14b5 85fe               	sta ptr+1
+   137  14b7 a527               	lda found
+   138  14b9 a003               	ldy #3
+   139  14bb 201c15             	jsr display_hex
+   140  14be a527               	lda found
+   141  14c0 a007               	ldy #7
+   142  14c2 20ec14             	jsr display_decimal_three_digits
+   143                          
+   144                          	; display shift binary and value
+   145  14c5 a94a               	lda #<(15*22)
+   146  14c7 85fd               	sta ptr
+   147  14c9 a901               	lda #>(15*22)
+   148  14cb 18                 	clc
+   149  14cc 6d8802             	adc videopage
+   150  14cf 85fe               	sta ptr+1
+   151  14d1 a529               	lda computedshift
+   152  14d3 203015             	jsr to_reverse_hex ; even though decimal
+   153  14d6 a009               	ldy #9
+   154  14d8 91fd               	sta (ptr),y
+   155  14da a203               	ldx #3
+   156  14dc a005               	ldy #5
+   157  14de 4a                 -	lsr
+   158  14df 48                 	pha
+   159  14e0 a9b0               	lda #$B0
+   160  14e2 6900               	adc #0
+   161  14e4 91fd               	sta (ptr),y
+   162  14e6 68                 	pla
+   163  14e7 88                 	dey
+   164  14e8 ca                 	dex
+   165  14e9 d0f3               	bne -
+   166                          
+   167  14eb 60                 	rts
+   168                          
+   169                          display_decimal_three_digits:
+   170  14ec 20ba15             	jsr div10
+   171  14ef 48                 	pha
+   172  14f0 8a                 	txa
+   173  14f1 20ba15             	jsr div10
+   174  14f4 48                 	pha
+   175  14f5 8a                 	txa
+   176  14f6 203015             	jsr to_reverse_hex ; even though decimal
+   177  14f9 91fd               	sta (ptr),y
+   178  14fb 68                 	pla
+   179  14fc 203015             	jsr to_reverse_hex ; even though decimal
+   180  14ff c8                 	iny
+   181  1500 91fd               	sta (ptr),y
+   182  1502 68                 	pla
+   183  1503 203015             	jsr to_reverse_hex ; even though decimal
+   184  1506 c8                 	iny
+   185  1507 91fd               	sta (ptr),y
+   186  1509 60                 	rts
+   187                          
+   188                          display_decimal_two_digits:
+   189  150a 20ba15             	jsr div10
+   190  150d 48                 	pha
+   191  150e 8a                 	txa
+   192  150f 203015             	jsr to_reverse_hex ; even though decimal
+   193  1512 91fd               	sta (ptr),y
+   194  1514 68                 	pla
+   195  1515 203015             	jsr to_reverse_hex ; even though decimal
+   196  1518 c8                 	iny
+   197  1519 91fd               	sta (ptr),y
+   198  151b 60                 	rts
+   199                          
+   200                          display_hex:
+   201  151c 48                 	pha
+   202  151d 4a                 	lsr
+   203  151e 4a                 	lsr
+   204  151f 4a                 	lsr
+   205  1520 4a                 	lsr
+   206  1521 203015             	jsr to_reverse_hex
+   207  1524 91fd               	sta (ptr),y	
+   208  1526 68                 	pla
+   209  1527 290f               	and #$0f
+   210  1529 203015             	jsr to_reverse_hex
+   211  152c c8                 	iny
+   212  152d 91fd               	sta (ptr),y
+   213  152f 60                 	rts
+   214                          
+   215                          to_reverse_hex:
+   216  1530 09b0               	ora #$B0
+   217  1532 c9ba               	cmp #$BA
+   218  1534 9002               	bcc +
+   219  1536 e939               	sbc #$39
+   220  1538 60                 +	rts
+   221                          
+   222                          ; INPUT: A is scancode to process
+   223                          ; does not modify X/Y registers
+   224                          checkifshift:
+   225  1539 8628                   stx savex
+   226  153b a626               	ldx scancode
+   227  153d 862a               	stx savescancode
+   228  153f 8526               	sta scancode
+   229  1541 207415             	jsr lookupascii
+   230  1544 c901               	cmp #1
+   231  1546 f010               	beq +
+   232  1548 c902               	cmp #2
+   233  154a f00c               	beq +
+   234  154c c904               	cmp #4
+   235  154e f008               	beq +
+   236  1550 c908               	cmp #8
+   237  1552 f004               	beq +
+   238  1554 c910               	cmp #16
+   239  1556 d011               	bne ++
+   240  1558 08                 +	php ; save Z set
+   241  1559 0529               	ora computedshift
+   242  155b 8529                   sta computedshift
+   243  155d a526               	lda scancode
+   244  155f 8525               	sta shiftscancode
+   245  1561 a628               	ldx savex ; because lookupkey saves/restores x as well
+   246  1563 207a15             	jsr lookupkey
+   247  1566 4c6c15             	jmp +++
+   248  1569 08                 ++  php ; save Z clear
+   249  156a a5ff                   lda keycounter
+   250  156c a62a               +++	ldx savescancode
+   251  156e 8626               	stx scancode
+   252  1570 a628                   ldx savex
+   253  1572 28                 	plp ; restore Z
+   254  1573 60                 	rts
+   255                          
+   256                          lookupascii:
+   257  1574 a626                   ldx scancode
+   258                          kbdmatrix=*+1
+   259  1576 bdffff             	lda $FFFF, x	; address will be modified in place by getkbdmatrix
+   260  1579 60                 	rts
+   261                          
+   262                          lookupkey:
+   263  157a 8628               	stx savex
+   264  157c 207415             	jsr lookupascii
+   265  157f c920               	cmp #$20
+   266  1581 b008               	bcs +
+   267  1583 c901               	cmp #1
+   268  1585 d004               	bne +
+   269  1587 a99e               	lda #$9E ; Reverse up arrow
+   270  1589 d02c               	bne ++
+   271  158b c902               +	cmp #2
+   272  158d d004               	bne +
+   273  158f a9bd               	lda #'='+128
+   274  1591 d024               	bne ++
+   275  1593 c904               +	cmp #4
+   276  1595 d004               	bne +
+   277  1597 a95f               	lda #$5F ; upper right triangle shape
+   278  1599 d01c               	bne ++
+   279  159b c920               +	cmp #$20
+   280  159d d004               	bne +
+   281  159f a9a0               	lda #$A0
+   282  15a1 d014               	bne ++
+   283  15a3 b004               +	bcs +
+   284  15a5 0980               	ora #$80
+   285  15a7 d00e               	bne ++
+   286  15a9 c980               +	cmp #$80
+   287  15ab 9004               	bcc +
+   288  15ad 0940               	ora #$40
+   289  15af d006               	bne ++
+   290  15b1 c940               +	cmp #$40
+   291  15b3 9002               	bcc ++
+   292  15b5 4940               	eor #$40	
+   293  15b7 a628               ++	ldx savex
+   294  15b9 60                 	rts
+   295                          
+   296                          div10: ; take A and divide by 10, remainder in A, answer in X
+   297  15ba a200               	ldx #0
+   298  15bc c90a               -	cmp #10
+   299  15be 9005               	bcc +
+   300  15c0 e90a               	sbc #10
+   301  15c2 e8                 	inx
+   302  15c3 d0f7               	bne -
+   303  15c5 60                 +	rts
+   304                          
+   305                          ; INPUT: .x, .y low and high addresses of first data starting with column, row, then zero delimited text
+   306                          ; OUTPUT: positions cursor and jumps into strout to display string, repeats until column >= 128
+   307                          ; RETURNS: N flag set
+   308                          textsat:
+   309  15c6 20d815             -	jsr textat
+   310  15c9 300c               	bmi +
+   311  15cb 98                 	tya
+   312  15cc a4fe               	ldy ptr+1
+   313  15ce 38                 	sec ; so can advance one more past zero
+   314  15cf 65fd               	adc ptr
+   315  15d1 aa                 	tax
+   316  15d2 90f2               	bcc -
+   317  15d4 c8                 	iny
+   318  15d5 d0ef               	bne -
+   319  15d7 60                 +	rts
+   320                          
+   321                          ; INPUT: .x, .y low and high addresses of data starting with column, row, then zero delimited text
+   322                          ; OUTPUT: positions cursor and jumps into strout to display string
+   323                          ; RETURNS: N flag set if column >= 128
+   324                          textat:
+   325  15d8 86fd               	stx ptr
+   326  15da 84fe               	sty ptr+1
+   327  15dc a001               	ldy #1
+   328  15de b1fd               	lda (ptr),y
+   329  15e0 3010               	bmi +
+   330  15e2 aa                 	tax
+   331  15e3 88                 	dey
+   332  15e4 b1fd               	lda (ptr),y
+   333  15e6 300a               	bmi +
+   334  15e8 a8                 	tay
+   335  15e9 18                 	clc
+   336  15ea 20f0ff             	jsr JMPPLOT
+   337  15ed a002               	ldy #2
+   338  15ef 4cf915             	jmp ++
+   339  15f2 60                 +	rts
+   340                          
+   341                          ; INPUT: .a, .x low and high addresses of zero delimited text (string)
+   342                          ; OUTPUT: outputs string using CHROUT
+   343                          strout:
+   344  15f3 85fd               	sta ptr
+   345  15f5 86fe               	stx ptr+1
+   346  15f7 a000               	ldy #0
+   347                          ++  ; entry point from textat
+   348  15f9 b1fd               -	lda (ptr),y
+   349  15fb f00a               	beq +
+   350  15fd 20d2ff             	jsr CHROUT
+   351  1600 c8                 	iny
+   352  1601 d0f6               	bne -
+   353  1603 e6fe               	inc ptr+1
+   354  1605 d0f2               	bne -
+   355  1607 60                 +	rts
+   356                          
+   357                          getkbdmatrix:
+   358  1608 78                  	sei
+   359  1609 ad8d02             	lda shiftstate
+   360  160c 48                 	pha
+   361  160d a5cb               	lda curkey
+   362  160f 48                 	pha
+   363  1610 a900               	lda #0
+   364  1612 8d8d02             	sta shiftstate
+   365  1615 a940               	lda #$40
+   366  1617 85cb               	sta curkey
+   367  1619 202f16             	jsr getmap
+   368  161c a6f5               	ldx mapptr
+   369  161e a4f6               	ldy mapptr+1
+   370  1620 8e7715             	stx kbdmatrix
+   371  1623 8c7815             	sty kbdmatrix+1
+   372  1626 68                 	pla
+   373  1627 85cb               	sta curkey
+   374  1629 68                 	pla
+   375  162a 8d8d02             	sta shiftstate
+   376  162d 58                 	cli
+   377  162e 60                 	rts
+   378                          
+   379                          getmap:
+   380  162f 6c8f02             	jmp ($028f)
+   381                          
+   382                          video_offsets: ; offsets into video memory for displaying keyboard matrix
+   383  1632 2e445a70869cb2c8       !byte 46,68,90,112,134,156,178,200
+   384                          
+   385                          static_text: 
+   386  163a 0015               	!byte 0, 21
+   387  163c 12205343414e4b45...	!text 18," SCANKEY20 (C) 2026   "
+   388  1653 1220425920444156...	!text 18," BY DAVID VAN WAGNER ", 157, 148, 32
+   389  166c 00                 	!byte 0
+   390                          
+   391  166d 04003931323100     	!text 4, 0, "9121", 0
+   392  1674 00043900           	!text 0, 4, "9", 0
+   393  1678 00053100           	!text 0, 5, "1", 0
+   394  167c 00063200           	!text 0, 6, "2", 0
+   395  1680 0007309200         	!text 0, 7, "0", 146, 0
+   396  1685 0201373635343332...	!text 2, 1, "76543210", 0
+   397  1690 0102302020202020...	!text 1, 2, "0        ", 0
+   398  169c 0103312020202020...	!text 1, 3, "1        ", 0
+   399  16a8 0104322020202020...	!text 1, 4, "2        ", 0
+   400  16b4 0105332020202020...	!text 1, 5, "3        ", 0
+   401  16c0 0106342020202020...	!text 1, 6, "4        ", 0
+   402  16cc 0107352020202020...	!text 1, 7, "5        ", 0
+   403  16d8 0108362020202020...	!text 1, 8, "6        ", 0
+   404  16e4 0109372020202020...	!text 1, 9, "7        ", 146,0
+   405                          
+   406  16f1 020b242020202023...	!text 2, 11, "$    #   INDEX", 0
+   407  1702 020d242020202320...	!text 2, 13, "$   #    KEY", 0  
+   408  1711 020f252020202020...	!text 2, 15, "%     #  SHIFT", 18, 0
+   409  1723 ff                 	!byte 255 ; high bit set terminator of column, row strings
